@@ -61,6 +61,18 @@ class BoardApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"error": "invalid_client_id"})
 
+    def test_shopping_suggestion_starts_unapproved_and_open(self):
+        response = self.post_json("/api/items/", {
+            "kind": "shopping",
+            "title": "Hafermilch",
+            "is_suggestion": True,
+        })
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["item"]["is_suggestion"])
+        self.assertFalse(response.json()["item"]["approved"])
+        self.assertFalse(response.json()["item"]["completed"])
+
     def test_standalone_lists_require_login_but_offline_shell_is_public(self):
         shopping = self.client.get("/lists/shopping/")
         todo = self.client.get("/lists/todo/")

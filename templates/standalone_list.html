@@ -38,6 +38,7 @@
       <form class="add-form" data-add-form="{{ list_kind }}" data-list-scope="{{ list_scope }}">
         <label class="sr-only" for="standalone-input">Eintrag hinzufügen</label>
         <input id="standalone-input" name="title" maxlength="180" placeholder="{{ list_placeholder }}" required>
+        {% if list_kind == "shopping" and list_scope == "shared" %}<label class="suggestion-option"><input name="is_suggestion" type="checkbox"><span>Vorschlag</span></label>{% endif %}
         <button class="button button-primary button-add" type="submit" aria-label="Hinzufügen">+</button>
       </form>
       <ul class="item-list standalone-items" data-items="{{ list_kind }}" data-scope="{{ list_scope }}" aria-live="polite"></ul>

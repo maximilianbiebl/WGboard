@@ -295,7 +295,7 @@
       pendingLabel.textContent = "Synchronisierung ausstehend";
       row.append(pendingLabel);
     }
-    if (item.is_suggestion && !item.approved) {
+    if (item.id && item.is_suggestion && !item.approved) {
       const approve = document.createElement("button");
       approve.type = "button";
       approve.className = "approve";
@@ -362,6 +362,8 @@
           kind,
           title: operation.title,
           scope: "shared",
+          is_suggestion: Boolean(operation.is_suggestion),
+          approved: !operation.is_suggestion,
           completed: false,
           version: 0,
         });
@@ -425,6 +427,7 @@
                 kind: pending.kind,
                 title: pending.title,
                 scope: pending.scope || "shared",
+                is_suggestion: Boolean(pending.is_suggestion),
                 client_id: pending.client_id,
               }),
             });
@@ -503,6 +506,8 @@
     });
     shell.querySelector("[data-offline-title]").textContent = kind === "todo" ? "To-do-Liste" : "Einkaufsliste";
     shell.querySelector("#offline-input").placeholder = kind === "todo" ? "Neue Aufgabe..." : "Was brauchen wir?";
+    const suggestionField = shell.querySelector("[data-suggestion-field]");
+    if (suggestionField) suggestionField.hidden = kind !== "shopping";
     shell.querySelector("[data-offline-shopping]").classList.toggle("active", kind === "shopping");
     shell.querySelector("[data-offline-todo]").classList.toggle("active", kind === "todo");
   }
@@ -516,6 +521,7 @@
       const scope = form.dataset.listScope || "shared";
       const input = form.elements.title;
       const title = input.value.trim();
+      const isSuggestion = kind === "shopping" && Boolean(form.elements.is_suggestion?.checked);
       if (!title) return;
       if (!navigator.onLine && (scope !== "shared" || !offlineListKinds.has(kind) || !offlineEnabled())) {
         notify(scope === "personal"
@@ -531,16 +537,18 @@
         if (!navigator.onLine) throw new TypeError("offline");
         await request("/api/items/", {
           method: "POST",
-          body: JSON.stringify({ kind, title, scope, client_id: clientId }),
+          body: JSON.stringify({ kind, title, scope, is_suggestion: isSuggestion, client_id: clientId }),
         });
         input.value = "";
+        if (form.elements.is_suggestion) form.elements.is_suggestion.checked = false;
         await loadItems(kind);
       } catch (error) {
         if (!error.status && scope === "shared" && offlineListKinds.has(kind) && offlineEnabled()) {
           const operations = outbox();
-          operations.push({ id: newId(), type: "create", client_id: clientId, kind, scope, title });
+          operations.push({ id: newId(), type: "create", client_id: clientId, kind, scope, title, is_suggestion: isSuggestion });
           if (!saveOutbox(operations)) return;
           input.value = "";
+          if (form.elements.is_suggestion) form.elements.is_suggestion.checked = false;
           renderItems(kind, cachedItems(kind), scope);
           setSyncStatus("Offline-Änderung vorgemerkt");
         } else {

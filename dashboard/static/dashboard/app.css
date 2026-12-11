@@ -88,9 +88,11 @@ h2 { margin: 2px 0 0; font-size: 1.13rem; letter-spacing: -0.025em; }
 .shopping-card, .todo-card { grid-column: span 4; min-height: 290px; }
 .count-pill { display: grid; min-width: 29px; height: 29px; place-items: center; padding: 0 8px; border: 1px solid var(--border); border-radius: 12px; color: var(--muted); font-size: .74rem; }
 .add-form { display: flex; gap: 8px; margin: 19px 0 13px; }
-.add-form input, .event-form input, .login-form input { width: 100%; min-width: 0; border: 1px solid var(--border); outline: none; border-radius: 12px; background: rgba(7, 11, 20, .14); color: var(--text); transition: border-color 160ms ease, box-shadow 160ms ease; }
-.add-form input { padding: 11px 13px; font-size: .81rem; }
-.add-form input:focus, .event-form input:focus, .login-form input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(155,140,255,.16); }
+.add-form input:not([type="checkbox"]), .event-form input, .login-form input { width: 100%; min-width: 0; border: 1px solid var(--border); outline: none; border-radius: 12px; background: rgba(7, 11, 20, .14); color: var(--text); transition: border-color 160ms ease, box-shadow 160ms ease; }
+.add-form input:not([type="checkbox"]) { padding: 11px 13px; font-size: .81rem; }
+.add-form input:not([type="checkbox"]):focus, .event-form input:focus, .login-form input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(155,140,255,.16); }
+.suggestion-option { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .68rem; white-space: nowrap; }
+.suggestion-option input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 .button { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; border: 0; border-radius: 11px; cursor: pointer; font-weight: 700; transition: transform 160ms ease, background 160ms ease; }
 .button:hover:not(:disabled) { transform: translateY(-1px); }
 .button-primary { background: linear-gradient(135deg, #a899ff, #7666e7); color: white; }
