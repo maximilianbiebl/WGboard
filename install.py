@@ -135,6 +135,18 @@ def validate_email(value):
     return email
 
 
+def validate_compose_version(output):
+    match = re.search(r"\bv?([0-9]+)\.([0-9]+)\.([0-9]+)\b", output)
+    if not match:
+        raise InstallError("Die Docker-Compose-Version konnte nicht erkannt werden; benötigt wird v2.33.0 oder neuer.")
+    version = tuple(map(int, match.groups()))
+    if version < (2, 33, 0):
+        raise InstallError(
+            f"Docker Compose {match.group(0)} ist zu alt; benötigt wird v2.33.0 oder neuer."
+        )
+    return version
+
+
 def parse_env(contents):
     result = {}
     for line in contents.splitlines():
@@ -298,7 +310,8 @@ def install():
     target = context_target(context)
 
     run(["docker", "--context", context, "info"], capture=True)
-    ssh(target, "docker compose version", capture=True)
+    compose_version = ssh(target, "docker compose version --short", capture=True).stdout.strip()
+    validate_compose_version(compose_version)
     ssh(target, "ss -H -ltn", capture=True)
 
     domain = validate_domain(input("Dashboard-Domain (z. B. wgboard.example.com): "))

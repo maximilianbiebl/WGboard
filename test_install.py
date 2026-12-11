@@ -32,6 +32,14 @@ class InstallerValidationTests(unittest.TestCase):
         self.assertRegex(initial_password, install.SAFE_SECRET_RE)
         self.assertEqual(values["APP_BIND_ADDRESS"], "127.0.0.1")
 
+    def test_compose_version_must_be_at_least_233(self):
+        self.assertEqual(install.validate_compose_version("2.40.3"), (2, 40, 3))
+        self.assertEqual(install.validate_compose_version("Docker Compose version v2.33.0"), (2, 33, 0))
+        with self.assertRaises(install.InstallError):
+            install.validate_compose_version("2.32.9")
+        with self.assertRaises(install.InstallError):
+            install.validate_compose_version("unknown")
+
     def test_existing_secrets_are_preserved_for_upgrades(self):
         secret_key = secrets.token_urlsafe(32)
         db_password = secrets.token_urlsafe(24)
