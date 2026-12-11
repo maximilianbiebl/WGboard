@@ -15,6 +15,12 @@ from django.views.decorators.http import require_http_methods
 from .models import BoardItem, CalendarEvent
 
 MAX_JSON_BODY = 8_192
+LIST_PRESENTATION = {
+    BoardItem.Kind.SHOPPING: ("Einkaufsliste", "Was brauchen wir?"),
+    BoardItem.Kind.TODO: ("To-do-Liste", "Neue Aufgabe..."),
+    BoardItem.Kind.MOVIE: ("Filmliste", "Welchen Film wollen wir sehen?"),
+    BoardItem.Kind.BUCKET: ("Bucket List", "Was möchten wir gemeinsam erleben?"),
+}
 
 
 def api_login_required(view):
@@ -70,10 +76,21 @@ def dashboard(request):
 
 
 @login_required
-def standalone_list(request, kind):
-    if kind not in (BoardItem.Kind.SHOPPING, BoardItem.Kind.TODO):
+def standalone_list(request, kind, scope=BoardItem.Scope.SHARED):
+    presentation = LIST_PRESENTATION.get(kind)
+    if not presentation or scope not in BoardItem.Scope.values:
         raise Http404
-    response = render(request, "standalone_list.html", {"list_kind": kind})
+    response = render(
+        request,
+        "standalone_list.html",
+        {
+            "list_kind": kind,
+            "list_title": presentation[0],
+            "list_placeholder": presentation[1],
+            "list_scope": scope,
+            "scope_label": "Meine Liste" if scope == BoardItem.Scope.PERSONAL else "WG-Liste",
+        },
+    )
     response["Cache-Control"] = "private, no-store"
     return response
 
@@ -96,7 +113,13 @@ def items(request):
         kind = request.GET.get("kind", "")
         if kind not in BoardItem.Kind.values:
             return JsonResponse({"error": "invalid_kind"}, status=400)
-        data = [item_json(item) for item in visible_items(request.user, kind)]
+        scope = request.GET.get("scope")
+        if scope is not None and scope not in BoardItem.Scope.values:
+            return JsonResponse({"error": "invalid_scope"}, status=400)
+        query = visible_items(request.user, kind)
+        if scope:
+            query = query.filter(scope=scope)
+        data = [item_json(item) for item in query]
         return JsonResponse({"items": data})
 
     data = parse_json(request)

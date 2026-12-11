@@ -2,6 +2,7 @@
   const toast = document.querySelector("#toast");
   const offlineEnabledKey = "wgboard:offline-enabled";
   const outboxKey = "wgboard:outbox";
+  const offlineListKinds = new Set(["shopping", "todo"]);
   let toastTimer;
   let syncing = false;
   let storageWarningShown = false;
@@ -68,8 +69,9 @@
     try {
       localStorage.removeItem(offlineEnabledKey);
       localStorage.removeItem(outboxKey);
-      localStorage.removeItem("wgboard:list:shopping");
-      localStorage.removeItem("wgboard:list:todo");
+      for (const kind of ["shopping", "todo", "movie", "bucket"]) {
+        localStorage.removeItem(`wgboard:list:${kind}`);
+      }
       return true;
     } catch {
       notify("Lokale Daten konnten nicht gelöscht werden.");
@@ -135,25 +137,42 @@
     return operations.find((operation) => operation.type !== "create" && operation.item_id === item.id);
   }
 
+  function listScope(kind) {
+    return document.querySelector(`[data-items="${kind}"]`)?.dataset.scope || "all";
+  }
+
   function removeOperation(operationId) {
     saveOutbox(outbox().filter((operation) => operation.id !== operationId));
   }
 
-  async function loadItems(kind) {
+  async function loadItems(kind, scope = listScope(kind)) {
     try {
-      const result = await request(`/api/items/?kind=${encodeURIComponent(kind)}`);
-      markOfflineEnabled();
-      saveCachedItems(kind, result.items);
-      renderItems(kind, result.items);
+      const scopeQuery = scope === "all" ? "" : `&scope=${encodeURIComponent(scope)}`;
+      const result = await request(`/api/items/?kind=${encodeURIComponent(kind)}${scopeQuery}`);
+      if (offlineListKinds.has(kind) && scope !== "personal") {
+        markOfflineEnabled();
+        saveCachedItems(kind, result.items);
+      }
+      renderItems(kind, result.items, scope);
       setSyncStatus(outbox().length ? "Synchronisierung ausstehend" : "Synchronisiert", false);
     } catch (error) {
       if (!error.status) {
-        const allowed = offlineEnabled();
+        const supportedOfflineList = offlineListKinds.has(kind);
+        const allowed = supportedOfflineList && scope !== "personal" && offlineEnabled();
         const cached = allowed ? cachedItems(kind) : [];
-        renderItems(kind, cached);
-        setSyncStatus(navigator.onLine ? "Server nicht erreichbar" : "Offline — lokale Liste", true);
+        renderItems(kind, cached, scope);
+        setSyncStatus(
+          !allowed
+            ? "Diese Liste ist nur online verfügbar"
+            : navigator.onLine ? "Server nicht erreichbar" : "Offline — lokale Liste",
+          true,
+        );
         if (!allowed) {
-          notify("Melde dich online an, bevor du diese Liste offline verwendest.");
+          notify(scope === "personal"
+            ? "Persönliche Listen sind nur online verfügbar."
+            : supportedOfflineList
+              ? "Melde dich online an, bevor du diese Liste offline verwendest."
+              : "Film- und Bucket-Listen sind derzeit nur online verfügbar.");
         }
         return;
       }
@@ -223,7 +242,7 @@
         });
         await loadItems(kind);
       } catch (error) {
-        if (!error.status && item.scope === "shared") {
+        if (!error.status && item.scope === "shared" && offlineListKinds.has(kind) && offlineEnabled()) {
           const operations = outbox();
           const existing = operationForItem(operations, item);
           if (existing) {
@@ -233,6 +252,7 @@
               id: newId(),
               type: "toggle",
               kind,
+              scope: item.scope,
               item_id: item.id,
               cached_item: item,
               completed: !item.completed,
@@ -248,7 +268,13 @@
           setSyncStatus("Offline-Änderung vorgemerkt");
           return;
         }
-        notify(error.message);
+        notify(!error.status
+          ? item.scope === "personal"
+            ? "Persönliche Listen sind nur online verfügbar."
+            : offlineListKinds.has(kind)
+              ? "Melde dich online an, bevor du diese Liste offline verwendest."
+              : "Offline-Änderungen sind nur für Einkauf und To-do verfügbar."
+          : error.message);
         if (error.status) await loadItems(kind);
       }
     });
@@ -283,12 +309,13 @@
           });
           await loadItems(kind);
         } catch (error) {
-          if (!error.status && item.scope === "shared") {
+          if (!error.status && item.scope === "shared" && offlineListKinds.has(kind) && offlineEnabled()) {
             const operations = outbox();
             operations.push({
               id: newId(),
               type: "approve",
               kind,
+              scope: item.scope,
               item_id: item.id,
               cached_item: item,
               approved: true,
@@ -299,7 +326,13 @@
             setSyncStatus("Offline-Änderung vorgemerkt");
             return;
           }
-          notify(error.message);
+          notify(!error.status
+            ? item.scope === "personal"
+              ? "Persönliche Listen sind nur online verfügbar."
+              : offlineListKinds.has(kind)
+                ? "Melde dich online an, bevor du diese Liste offline verwendest."
+                : "Offline-Änderungen sind nur für Einkauf und To-do verfügbar."
+            : error.message);
         }
       });
       row.append(approve);
@@ -308,10 +341,13 @@
     return row;
   }
 
-  function renderItems(kind, items) {
+  function renderItems(kind, items, scope = listScope(kind)) {
     const list = document.querySelector(`[data-items="${kind}"]`);
     if (!list) return;
-    const operations = outbox().filter((operation) => operation.kind === kind);
+    const operations = outbox().filter((operation) =>
+      operation.kind === kind &&
+      (scope === "all" ? (operation.scope || "shared") === "shared" : (operation.scope || "shared") === scope),
+    );
     const visibleItems = items.map((item) => {
       const operation = operationForItem(operations, item);
       if (operation?.type === "toggle") return { ...item, completed: operation.completed };
@@ -363,6 +399,17 @@
     if (count) count.textContent = String(visibleItems.filter((item) => !item.completed).length);
   }
 
+  async function refreshAfterSync(kind) {
+    const scope = listScope(kind);
+    if (scope !== "personal") return loadItems(kind, scope);
+    try {
+      const result = await request(`/api/items/?kind=${encodeURIComponent(kind)}&scope=shared`);
+      saveCachedItems(kind, result.items);
+    } catch (error) {
+      if (error.status) notify(error.message);
+    }
+  }
+
   async function syncOutbox() {
     if (syncing || !navigator.onLine || !offlineEnabled()) return;
     syncing = true;
@@ -374,7 +421,12 @@
           if (pending.type === "create") {
             await request("/api/items/", {
               method: "POST",
-              body: JSON.stringify({ kind: pending.kind, title: pending.title, client_id: pending.client_id }),
+              body: JSON.stringify({
+                kind: pending.kind,
+                title: pending.title,
+                scope: pending.scope || "shared",
+                client_id: pending.client_id,
+              }),
             });
           } else {
             await request(`/api/items/${pending.item_id}/`, {
@@ -412,7 +464,7 @@
           if (!saveOutbox(operations)) break;
         }
       }
-      for (const kind of changedKinds) await loadItems(kind);
+      for (const kind of changedKinds) await refreshAfterSync(kind);
       setSyncStatus(outbox().length ? "Synchronisierung benötigt Aufmerksamkeit" : "Synchronisiert", false);
     } finally {
       syncing = false;
@@ -422,7 +474,27 @@
   function configureOfflineShell() {
     const shell = document.querySelector("[data-offline-shell]");
     if (!shell) return;
-    const kind = window.location.pathname.includes("/lists/todo") ? "todo" : "shopping";
+    const path = window.location.pathname.replace(/\/+$/, "");
+    let kind = null;
+    if (path === "/dashboard" || path === "/offline") kind = "shopping";
+    if (path === "/lists/shopping" || path === "/lists/todo") kind = path.split("/")[2];
+    if (!kind) {
+      shell.querySelector("[data-offline-title]").textContent = "Diese Liste ist offline nicht verfügbar";
+      shell.querySelector(".list-intro").textContent =
+        "Film- und Bucket-Listen benötigen eine Verbindung. Einkauf und To-do kannst du hier weiterhin offline öffnen.";
+      const form = shell.querySelector("form[data-add-form]");
+      form.hidden = true;
+      form.removeAttribute("data-add-form");
+      const list = shell.querySelector("ul[data-items]");
+      const message = document.createElement("li");
+      message.className = "empty-copy";
+      message.textContent = "Öffne eine offline verfügbare Liste.";
+      list.replaceChildren(message);
+      list.removeAttribute("data-items");
+      shell.querySelector("[data-list]").removeAttribute("data-list");
+      shell.querySelector("[data-count]").removeAttribute("data-count");
+      return;
+    }
     shell.querySelectorAll("[data-items], [data-add-form], [data-list], [data-count]").forEach((element) => {
       if (element.hasAttribute("data-items")) element.dataset.items = kind;
       if (element.hasAttribute("data-add-form")) element.dataset.addForm = kind;
@@ -441,11 +513,16 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const kind = form.dataset.addForm;
+      const scope = form.dataset.listScope || "shared";
       const input = form.elements.title;
       const title = input.value.trim();
       if (!title) return;
-      if (!navigator.onLine && !offlineEnabled()) {
-        notify("Melde dich online an, bevor du offline Einträge speicherst.");
+      if (!navigator.onLine && (scope !== "shared" || !offlineListKinds.has(kind) || !offlineEnabled())) {
+        notify(scope === "personal"
+          ? "Persönliche Listen sind nur online verfügbar."
+          : offlineListKinds.has(kind)
+            ? "Melde dich online an, bevor du offline Einträge speicherst."
+            : "Film- und Bucket-Listen sind derzeit nur online verfügbar.");
         return;
       }
 
@@ -454,20 +531,24 @@
         if (!navigator.onLine) throw new TypeError("offline");
         await request("/api/items/", {
           method: "POST",
-          body: JSON.stringify({ kind, title, client_id: clientId }),
+          body: JSON.stringify({ kind, title, scope, client_id: clientId }),
         });
         input.value = "";
         await loadItems(kind);
       } catch (error) {
-        if (!error.status && offlineEnabled()) {
+        if (!error.status && scope === "shared" && offlineListKinds.has(kind) && offlineEnabled()) {
           const operations = outbox();
-          operations.push({ id: newId(), type: "create", client_id: clientId, kind, title });
+          operations.push({ id: newId(), type: "create", client_id: clientId, kind, scope, title });
           if (!saveOutbox(operations)) return;
           input.value = "";
-          renderItems(kind, cachedItems(kind));
+          renderItems(kind, cachedItems(kind), scope);
           setSyncStatus("Offline-Änderung vorgemerkt");
         } else {
-          notify(error.message);
+          notify(!error.status
+            ? scope === "personal"
+              ? "Persönliche Listen sind nur online verfügbar."
+              : "Diese Liste kann derzeit nur online geändert werden."
+            : error.message);
         }
       }
     });
@@ -594,22 +675,31 @@
   if (todayLabel) todayLabel.textContent = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
   const listKinds = [...new Set([...document.querySelectorAll("[data-items]")].map((list) => list.dataset.items))];
   if (listKinds.length) {
-    listKinds.forEach(loadItems);
+    listKinds.forEach((kind) => loadItems(kind));
     syncOutbox();
     if (document.querySelector("#event-list")) loadEvents();
     window.addEventListener("online", () => {
       setSyncStatus("Verbindung wird hergestellt...", false);
-      listKinds.forEach(loadItems);
+      listKinds.forEach((kind) => loadItems(kind));
       syncOutbox();
       if (document.querySelector("#event-list")) loadEvents();
     });
     window.addEventListener("offline", () => {
-      setSyncStatus("Offline — lokale Liste", true);
-      listKinds.forEach((kind) => renderItems(kind, offlineEnabled() ? cachedItems(kind) : []));
+      setSyncStatus(
+        listKinds.every((kind) => offlineListKinds.has(kind) && listScope(kind) !== "personal")
+          ? "Offline — lokale Liste"
+          : "Offline — Liste nicht verfügbar",
+        true,
+      );
+      listKinds.forEach((kind) => renderItems(
+        kind,
+        offlineListKinds.has(kind) && listScope(kind) !== "personal" && offlineEnabled() ? cachedItems(kind) : [],
+        listScope(kind),
+      ));
     });
     window.setInterval(() => {
       if (!navigator.onLine) return;
-      listKinds.forEach(loadItems);
+      listKinds.forEach((kind) => loadItems(kind));
       syncOutbox();
       if (document.querySelector("#event-list")) loadEvents();
     }, 5000);

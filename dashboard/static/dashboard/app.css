@@ -132,6 +132,7 @@ h2 { margin: 2px 0 0; font-size: 1.13rem; letter-spacing: -0.025em; }
 .reminder-row strong, .reminder-row small { display: block; }
 .reminder-row strong { font-size: .78rem; }
 .reminder-row small { margin-top: 4px; color: var(--muted); font-size: .65rem; line-height: 1.35; }
+.reminder-row > .subtle-link { margin: 0 0 0 auto; white-space: nowrap; }
 .coming-soon { margin-left: auto; color: var(--muted); font-size: .63rem; white-space: nowrap; }
 .slideshow-card { grid-column: span 12; overflow: hidden; padding: 0; border-radius: 24px; }
 .slideshow-art { display: flex; min-height: 165px; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 130%, rgba(187,151,255,.34), transparent 55%), linear-gradient(115deg, rgba(84,101,161,.3), rgba(44,131,130,.18)), repeating-linear-gradient(130deg, transparent 0 22px, rgba(255,255,255,.025) 23px 24px); }
@@ -151,7 +152,7 @@ h2 { margin: 2px 0 0; font-size: 1.13rem; letter-spacing: -0.025em; }
 .list-intro { margin: 18px 0 0; font-size: .85rem; line-height: 1.65; }
 .standalone-items { gap: 5px; }
 .standalone-items .item-row { min-height: 43px; }
-.standalone-nav { display: flex; justify-content: center; gap: 8px; margin: 18px 0; }
+.standalone-nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px 0; }
 .standalone-nav a { padding: 9px 14px; border: 1px solid var(--border); border-radius: 12px; color: var(--muted); font-size: .78rem; }
 .standalone-nav a.active { border-color: rgba(155,140,255,.4); background: rgba(155,140,255,.12); color: var(--text); }
 .item-row.sync-pending { flex-wrap: wrap; }

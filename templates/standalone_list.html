@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if list_kind == "shopping" %}Einkaufsliste{% else %}To-do-Liste{% endif %} · WGboard{% endblock %}
+{% block title %}{{ list_title }} · WGboard{% endblock %}
 {% block body %}
 <div class="app-shell standalone-shell" data-standalone-list="{{ list_kind }}">
   <header class="topbar">
@@ -8,7 +8,7 @@
     </a>
     <div class="topbar-center">
       <span class="eyebrow">Eigenständige Liste</span>
-      <strong>{% if list_kind == "shopping" %}Einkauf{% else %}To-do{% endif %}</strong>
+      <strong>{{ list_title }}</strong>
     </div>
     <div class="topbar-actions">
       <span class="sync-status" id="sync-status" role="status" aria-live="polite">Verbunden</span>
@@ -23,23 +23,35 @@
     <section class="glass standalone-list-card" data-list="{{ list_kind }}">
       <div class="card-heading">
         <div>
-          <p class="eyebrow">WGboard · Liste</p>
-          <h1>{% if list_kind == "shopping" %}Einkaufsliste{% else %}To-do-Liste{% endif %}</h1>
+          <p class="eyebrow">{{ scope_label }}</p>
+          <h1>{{ list_title }}</h1>
         </div>
         <span class="count-pill" data-count="{{ list_kind }}">0</span>
       </div>
-      <p class="muted list-intro">Änderungen werden automatisch mit der WG synchronisiert. Die zuletzt geladene gemeinsame Liste bleibt auf diesem Gerät offline verfügbar.</p>
-      <form class="add-form" data-add-form="{{ list_kind }}">
+      <p class="muted list-intro">
+        {% if list_scope == "personal" %}
+          Diese Liste ist nur für dich sichtbar und wird nicht auf diesem Gerät gespeichert.
+        {% else %}
+          Änderungen werden automatisch mit der WG synchronisiert. Die gemeinsame Liste bleibt auf diesem Gerät offline verfügbar.
+        {% endif %}
+      </p>
+      <form class="add-form" data-add-form="{{ list_kind }}" data-list-scope="{{ list_scope }}">
         <label class="sr-only" for="standalone-input">Eintrag hinzufügen</label>
-        <input id="standalone-input" name="title" maxlength="180" placeholder="{% if list_kind == "shopping" %}Was brauchen wir?{% else %}Neue Aufgabe...{% endif %}" required>
+        <input id="standalone-input" name="title" maxlength="180" placeholder="{{ list_placeholder }}" required>
         <button class="button button-primary button-add" type="submit" aria-label="Hinzufügen">+</button>
       </form>
-      <ul class="item-list standalone-items" data-items="{{ list_kind }}" aria-live="polite"></ul>
+      <ul class="item-list standalone-items" data-items="{{ list_kind }}" data-scope="{{ list_scope }}" aria-live="polite"></ul>
       {% if list_kind == "shopping" %}<p class="list-note">Vorschläge bleiben sichtbar, bis sie freigegeben und anschließend als eingekauft markiert sind.</p>{% endif %}
     </section>
+    <nav class="standalone-nav" aria-label="Listenbereich">
+      <a class="{% if list_scope == 'shared' %}active{% endif %}" href="/lists/{{ list_kind }}/">WG-Liste</a>
+      <a class="{% if list_scope == 'personal' %}active{% endif %}" href="/lists/personal/{{ list_kind }}/">Meine Liste</a>
+    </nav>
     <nav class="standalone-nav" aria-label="WGboard-Listen">
       <a class="{% if list_kind == 'shopping' %}active{% endif %}" href="/lists/shopping/">Einkauf</a>
       <a class="{% if list_kind == 'todo' %}active{% endif %}" href="/lists/todo/">To-do</a>
+      <a class="{% if list_kind == 'movie' %}active{% endif %}" href="/lists/movie/">Filme</a>
+      <a class="{% if list_kind == 'bucket' %}active{% endif %}" href="/lists/bucket/">Bucket List</a>
     </nav>
   </main>
 </div>

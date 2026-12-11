@@ -64,8 +64,14 @@ class BoardApiTests(TestCase):
     def test_standalone_lists_require_login_but_offline_shell_is_public(self):
         shopping = self.client.get("/lists/shopping/")
         todo = self.client.get("/lists/todo/")
+        movies = self.client.get("/lists/movie/")
+        bucket = self.client.get("/lists/bucket/")
+        personal_todo = self.client.get("/lists/personal/todo/")
         self.assertEqual(shopping.status_code, 200)
         self.assertEqual(todo.status_code, 200)
+        self.assertEqual(movies.status_code, 200)
+        self.assertEqual(bucket.status_code, 200)
+        self.assertEqual(personal_todo.status_code, 200)
         self.assertEqual(shopping["Cache-Control"], "private, no-store")
         self.assertEqual(todo["Cache-Control"], "private, no-store")
         self.assertEqual(self.client.get("/lists/unknown/").status_code, 404)
@@ -121,6 +127,39 @@ class BoardApiTests(TestCase):
         self.assertEqual(response.status_code, 404)
         item.refresh_from_db()
         self.assertFalse(item.completed)
+
+    def test_personal_list_filter_returns_only_the_current_users_items(self):
+        other_user = get_user_model().objects.create_user(username="other-list-owner")
+        own_item = BoardItem.objects.create(
+            kind="todo",
+            title="Mein Eintrag",
+            scope=BoardItem.Scope.PERSONAL,
+            owner=self.user,
+        )
+        BoardItem.objects.create(
+            kind="todo",
+            title="Fremder Eintrag",
+            scope=BoardItem.Scope.PERSONAL,
+            owner=other_user,
+        )
+
+        response = self.client.get("/api/items/?kind=todo&scope=personal")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.json()["items"]], [own_item.pk])
+        self.assertEqual(self.client.get("/api/items/?kind=todo&scope=unknown").status_code, 400)
+
+    def test_personal_item_creation_assigns_current_user_as_owner(self):
+        response = self.post_json("/api/items/", {
+            "kind": "todo",
+            "title": "Privater Termin",
+            "scope": "personal",
+        })
+
+        self.assertEqual(response.status_code, 201)
+        item = BoardItem.objects.get(pk=response.json()["item"]["id"])
+        self.assertEqual(item.scope, BoardItem.Scope.PERSONAL)
+        self.assertEqual(item.owner_id, self.user.pk)
 
     def test_suggested_purchase_requires_approval_before_completion(self):
         item = BoardItem.objects.create(

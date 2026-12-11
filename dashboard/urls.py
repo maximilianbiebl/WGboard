@@ -7,6 +7,7 @@ urlpatterns = [
     path("login/", auth_views.LoginView.as_view(template_name="login.html"), name="login"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("dashboard/", views.dashboard, name="dashboard"),
+    path("lists/personal/<str:kind>/", views.standalone_list, {"scope": "personal"}, name="personal-list"),
     path("lists/<str:kind>/", views.standalone_list, name="standalone-list"),
     path("offline/", views.offline_shell, name="offline-shell"),
     path("service-worker.js", views.service_worker, name="service-worker"),
