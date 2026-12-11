@@ -566,11 +566,13 @@
     const list = document.querySelector("#event-list");
     if (!list) return;
     try {
-      const result = await request("/api/events/");
+      const selectedDate = document.querySelector("#calendar-strip")?.dataset.selectedDate;
+      const dateQuery = selectedDate ? `?date=${encodeURIComponent(selectedDate)}` : "";
+      const result = await request(`/api/events/${dateQuery}`);
       if (!result.events.length) {
         list.replaceChildren(Object.assign(document.createElement("p"), {
           className: "empty-copy",
-          textContent: "Noch keine Termine eingetragen.",
+          textContent: "An diesem Tag sind noch keine Termine eingetragen.",
         }));
         return;
       }
@@ -591,24 +593,6 @@
       if (error.status) notify(error.message);
     }
   }
-
-  const eventForm = document.querySelector("#event-form");
-  eventForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const title = eventForm.elements.title.value.trim();
-    const localDate = eventForm.elements.starts_at.value;
-    if (!title || !localDate) return;
-    try {
-      await request("/api/events/", {
-        method: "POST",
-        body: JSON.stringify({ title, starts_at: new Date(localDate).toISOString() }),
-      });
-      eventForm.reset();
-      await loadEvents();
-    } catch (error) {
-      notify(error.message);
-    }
-  });
 
   const themeToggle = document.querySelector("#theme-toggle");
   if (themeToggle) {
@@ -645,29 +629,70 @@
   if (calendarStrip && monthLabel) {
     let monthOffset = 0;
     let expanded = false;
+    let selectedDate = new Date();
+    const eventForm = document.querySelector("#event-form");
+    const dateKey = (day) => [
+      day.getFullYear(),
+      String(day.getMonth() + 1).padStart(2, "0"),
+      String(day.getDate()).padStart(2, "0"),
+    ].join("-");
     const renderCalendar = () => {
       const now = new Date();
       const first = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+      calendarStrip.dataset.selectedDate = dateKey(selectedDate);
       monthLabel.textContent = new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(first);
+      const selectedLabel = document.querySelector("#selected-date-label");
+      if (selectedLabel) {
+        selectedLabel.textContent = new Intl.DateTimeFormat("de-DE", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        }).format(selectedDate);
+      }
       const rangeStart = expanded || monthOffset !== 0 ? first : now;
       const start = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate() - ((rangeStart.getDay() + 6) % 7));
       const days = [];
       for (let index = 0; index < (expanded ? 42 : 14); index += 1) {
         const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
-        const cell = document.createElement("div");
-        cell.className = `day-cell${day.toDateString() === now.toDateString() && monthOffset === 0 ? " today" : ""}${expanded && day.getMonth() !== first.getMonth() ? " outside" : ""}`;
+        const key = dateKey(day);
+        const cell = document.createElement("button");
+        cell.type = "button";
+        cell.dataset.date = key;
+        cell.className = `day-cell${day.toDateString() === now.toDateString() && monthOffset === 0 ? " today" : ""}${key === dateKey(selectedDate) ? " selected" : ""}${expanded && day.getMonth() !== first.getMonth() ? " outside" : ""}`;
+        cell.setAttribute("aria-label", new Intl.DateTimeFormat("de-DE", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }).format(day));
+        cell.setAttribute("aria-pressed", String(key === dateKey(selectedDate)));
         const weekday = document.createElement("span");
         weekday.textContent = new Intl.DateTimeFormat("de-DE", { weekday: "short" }).format(day);
         const number = document.createElement("strong");
         number.textContent = String(day.getDate());
         cell.append(weekday, number);
+        cell.addEventListener("click", () => {
+          selectedDate = day;
+          renderCalendar();
+          loadEvents();
+        });
         days.push(cell);
       }
       calendarStrip.classList.toggle("expanded", expanded);
       calendarStrip.replaceChildren(...days);
     };
-    document.querySelector("#month-prev").addEventListener("click", () => { monthOffset -= 1; renderCalendar(); });
-    document.querySelector("#month-next").addEventListener("click", () => { monthOffset += 1; renderCalendar(); });
+    document.querySelector("#month-prev").addEventListener("click", () => {
+      monthOffset -= 1;
+      selectedDate = new Date(new Date().getFullYear(), new Date().getMonth() + monthOffset, 1);
+      renderCalendar();
+      loadEvents();
+    });
+    document.querySelector("#month-next").addEventListener("click", () => {
+      monthOffset += 1;
+      selectedDate = new Date(new Date().getFullYear(), new Date().getMonth() + monthOffset, 1);
+      renderCalendar();
+      loadEvents();
+    });
     const expand = document.querySelector("#calendar-expand");
     expand.addEventListener("click", () => {
       expanded = !expanded;
@@ -675,6 +700,27 @@
       expand.setAttribute("aria-label", expanded ? "Monatsansicht schließen" : "Monatsansicht öffnen");
       expand.textContent = expanded ? "⌃" : "⌄";
       renderCalendar();
+    });
+    eventForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = eventForm.elements.title.value.trim();
+      const localDate = eventForm.elements.starts_at.value;
+      if (!title || !localDate) return;
+      try {
+        await request("/api/events/", {
+          method: "POST",
+          body: JSON.stringify({ title, starts_at: new Date(localDate).toISOString() }),
+        });
+        eventForm.reset();
+        const eventDay = new Date(localDate);
+        const now = new Date();
+        monthOffset = (eventDay.getFullYear() - now.getFullYear()) * 12 + eventDay.getMonth() - now.getMonth();
+        selectedDate = eventDay;
+        renderCalendar();
+        await loadEvents();
+      } catch (error) {
+        notify(error.message);
+      }
     });
     renderCalendar();
   }

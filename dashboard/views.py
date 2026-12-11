@@ -1,6 +1,6 @@
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from functools import wraps
 
 from django.contrib.auth.decorators import login_required
@@ -237,6 +237,15 @@ def events(request):
         query = CalendarEvent.objects.filter(
             Q(scope=BoardItem.Scope.SHARED) | Q(scope=BoardItem.Scope.PERSONAL, owner=request.user)
         )
+        if "date" in request.GET:
+            date_filter = request.GET["date"]
+            try:
+                event_date = date.fromisoformat(date_filter)
+            except ValueError:
+                return JsonResponse({"error": "invalid_date"}, status=400)
+            if event_date.isoformat() != date_filter:
+                return JsonResponse({"error": "invalid_date"}, status=400)
+            query = query.filter(starts_at__date=event_date)
         return JsonResponse(
             {
                 "events": [

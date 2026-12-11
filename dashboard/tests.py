@@ -1,10 +1,11 @@
 import json
 import uuid
+from datetime import datetime
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 
-from .models import BoardItem
+from .models import BoardItem, CalendarEvent
 
 
 class BoardApiTests(TestCase):
@@ -210,6 +211,27 @@ class BoardApiTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"error": "authentication_required"})
         self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_calendar_events_can_be_filtered_by_date(self):
+        matching = CalendarEvent.objects.create(
+            title="WG-Abend",
+            starts_at=datetime.fromisoformat("2025-06-15T17:00:00+00:00"),
+        )
+        CalendarEvent.objects.create(
+            title="Anderer Tag",
+            starts_at=datetime.fromisoformat("2025-06-16T17:00:00+00:00"),
+        )
+
+        response = self.client.get("/api/events/?date=2025-06-15")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([event["id"] for event in response.json()["events"]], [matching.pk])
+
+    def test_calendar_events_reject_invalid_date_filter(self):
+        response = self.client.get("/api/events/?date=not-a-date")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"error": "invalid_date"})
 
     def test_mutations_require_csrf_token(self):
         csrf_client = Client(enforce_csrf_checks=True)

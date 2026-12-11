@@ -1,6 +1,6 @@
 # WGboard
 
-WGboard is the starting point for a private, responsive household dashboard. The repository currently contains the secure web foundation, shared/personal list and calendar storage, and the first GlassOS-style dashboard layout. External providers (weather, transit, music, cloud photos, CalDAV/WebDAV and task services) are not connected yet; they should be added through server-side integration modules rather than browser-side credentials or executable user input.
+WGboard is the starting point for a private, responsive household dashboard. The repository currently contains the secure web foundation, shared/personal list and calendar storage, and the first GlassOS-style dashboard layout. The dashboard calendar supports date selection, month navigation, and shared event creation. External providers (weather, transit, music, cloud photos, CalDAV/WebDAV and task services) are not connected yet; they should be added through server-side integration modules rather than browser-side credentials or executable user input.
 
 ## Install on a remote Docker host
 
