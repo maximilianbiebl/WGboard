@@ -25,6 +25,7 @@ class BoardItem(models.Model):
         on_delete=models.CASCADE,
         related_name="board_items",
     )
+    client_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     is_suggestion = models.BooleanField(default=False)
     approved = models.BooleanField(default=False)
     completed = models.BooleanField(default=False)

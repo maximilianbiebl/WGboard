@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
@@ -26,6 +27,60 @@ class BoardApiTests(TestCase):
         self.assertEqual(invalid_kind.status_code, 400)
         self.assertEqual(oversized_title.status_code, 400)
         self.assertEqual(BoardItem.objects.count(), 0)
+
+    def test_create_with_client_id_is_idempotent(self):
+        client_id = str(uuid.uuid4())
+        payload = {"kind": "shopping", "title": "Brot", "client_id": client_id}
+
+        first = self.post_json("/api/items/", payload)
+        retry = self.post_json("/api/items/", payload)
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(first.json()["item"]["id"], retry.json()["item"]["id"])
+        self.assertEqual(retry.json()["item"]["client_id"], client_id)
+        self.assertEqual(BoardItem.objects.count(), 1)
+
+    def test_client_id_cannot_be_reused_for_different_item(self):
+        client_id = str(uuid.uuid4())
+        self.post_json("/api/items/", {"kind": "shopping", "title": "Brot", "client_id": client_id})
+
+        conflict = self.post_json("/api/items/", {"kind": "shopping", "title": "Milch", "client_id": client_id})
+
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json(), {"error": "client_id_conflict"})
+        self.assertEqual(BoardItem.objects.count(), 1)
+
+    def test_create_rejects_invalid_client_id(self):
+        response = self.post_json("/api/items/", {
+            "kind": "shopping",
+            "title": "Brot",
+            "client_id": "not-a-uuid",
+        })
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"error": "invalid_client_id"})
+
+    def test_standalone_lists_require_login_but_offline_shell_is_public(self):
+        shopping = self.client.get("/lists/shopping/")
+        todo = self.client.get("/lists/todo/")
+        self.assertEqual(shopping.status_code, 200)
+        self.assertEqual(todo.status_code, 200)
+        self.assertEqual(shopping["Cache-Control"], "private, no-store")
+        self.assertEqual(todo["Cache-Control"], "private, no-store")
+        self.assertEqual(self.client.get("/lists/unknown/").status_code, 404)
+        self.client.logout()
+
+        self.assertEqual(self.client.get("/lists/shopping/").status_code, 302)
+        self.assertEqual(self.client.get("/offline/").status_code, 200)
+
+    def test_service_worker_is_public_and_skips_api_responses(self):
+        response = self.client.get("/service-worker.js")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Service-Worker-Allowed"], "/")
+        self.assertEqual(response["Cache-Control"], "no-cache")
+        self.assertIn('url.pathname.startsWith("/api/")', response.content.decode())
 
     def test_item_updates_require_current_version(self):
         item = BoardItem.objects.create(kind="shopping", title="Kaffee")
@@ -103,6 +158,7 @@ class BoardApiTests(TestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"error": "authentication_required"})
+        self.assertEqual(response["Cache-Control"], "no-store")
 
     def test_mutations_require_csrf_token(self):
         csrf_client = Client(enforce_csrf_checks=True)

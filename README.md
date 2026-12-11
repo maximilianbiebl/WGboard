@@ -25,6 +25,10 @@ The installer checks listening and Docker-published ports before deployment. On 
 
 The SSH user needs permission to write `/opt/wgboard` and run Docker Compose. The first install generates a one-time administrator password and prints it once. Sign in at `https://<domain>/login/`; the Django admin is at `/admin/`. Failed logins are throttled, sessions and CSRF cookies are HTTPS-only, and list/calendar writes require authentication, CSRF validation, server-side validation and optimistic version checks.
 
+## Standalone and offline lists
+
+The shared shopping and to-do lists are available at `/lists/shopping/` and `/lists/todo/`. On a supported browser, visit WGboard over HTTPS while signed in and install it from the browser's app menu to use its offline shell. Only shared list items are saved in that browser's local storage; personal entries, calendar data, credentials and API responses are not cached. New items and completion changes made offline are queued and synchronized when a connection returns. If the server version changed in the meantime, the list asks whether to keep the server version or retry the local change against the latest version. Signing out clears the local list cache and pending changes for that browser.
+
 ## Local checks
 
 ```sh

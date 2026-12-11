@@ -1,6 +1,10 @@
 (() => {
   const toast = document.querySelector("#toast");
+  const offlineEnabledKey = "wgboard:offline-enabled";
+  const outboxKey = "wgboard:outbox";
   let toastTimer;
+  let syncing = false;
+  let storageWarningShown = false;
 
   function notify(message) {
     if (!toast) return;
@@ -12,6 +16,98 @@
 
   function csrfToken() {
     return document.cookie.split("; ").find((cookie) => cookie.startsWith("csrftoken="))?.split("=")[1] || "";
+  }
+
+  function setSyncStatus(message, offline = !navigator.onLine) {
+    const status = document.querySelector("#sync-status");
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle("offline", offline);
+  }
+
+  function readStored(key, fallback) {
+    try {
+      const value = localStorage.getItem(key);
+      return value ? JSON.parse(value) : fallback;
+    } catch {
+      notify("Lokale Offline-Daten konnten nicht gelesen werden.");
+      return fallback;
+    }
+  }
+
+  function writeStored(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
+      notify("Lokale Speicherung fehlgeschlagen. Prüfe den verfügbaren Gerätespeicher.");
+      return false;
+    }
+  }
+
+  function offlineEnabled() {
+    try {
+      return localStorage.getItem(offlineEnabledKey) === "yes";
+    } catch {
+      if (!storageWarningShown) notify("Offline-Speicherung ist in diesem Browser nicht verfügbar.");
+      storageWarningShown = true;
+      return false;
+    }
+  }
+
+  function markOfflineEnabled() {
+    try {
+      localStorage.setItem(offlineEnabledKey, "yes");
+    } catch {
+      if (!storageWarningShown) notify("Offline-Speicherung ist in diesem Browser nicht verfügbar.");
+      storageWarningShown = true;
+    }
+  }
+
+  function clearOfflineData() {
+    try {
+      localStorage.removeItem(offlineEnabledKey);
+      localStorage.removeItem(outboxKey);
+      localStorage.removeItem("wgboard:list:shopping");
+      localStorage.removeItem("wgboard:list:todo");
+      return true;
+    } catch {
+      notify("Lokale Daten konnten nicht gelöscht werden.");
+      return false;
+    }
+  }
+
+  function cachedItems(kind) {
+    const key = `wgboard:list:${kind}`;
+    const items = readStored(key, []);
+    if (!Array.isArray(items)) return [];
+    const sharedItems = items.filter((item) => item && item.scope === "shared");
+    if (sharedItems.length !== items.length) writeStored(key, sharedItems);
+    return sharedItems;
+  }
+
+  function saveCachedItems(kind, items) {
+    writeStored(`wgboard:list:${kind}`, items.filter((item) => item.scope === "shared"));
+  }
+
+  function outbox() {
+    const operations = readStored(outboxKey, []);
+    return Array.isArray(operations) ? operations : [];
+  }
+
+  function saveOutbox(operations) {
+    return writeStored(outboxKey, operations);
+  }
+
+  function newId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    return [...bytes]
+      .map((byte, index) => `${[4, 6, 8, 10].includes(index) ? "-" : ""}${byte.toString(16).padStart(2, "0")}`)
+      .join("");
   }
 
   async function request(url, options = {}) {
@@ -26,22 +122,98 @@
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (response.status === 409) throw new Error("Dieser Eintrag wurde zwischenzeitlich geändert. Die aktuelle Version wird geladen.");
+      const error = new Error(data.error || "Die Anfrage ist fehlgeschlagen.");
+      error.status = response.status;
+      error.data = data;
       if (response.status === 401) window.location.assign("/login/");
-      throw new Error(data.error || "Die Anfrage ist fehlgeschlagen.");
+      throw error;
     }
     return data;
   }
 
-  function createItemRow(item, kind) {
+  function operationForItem(operations, item) {
+    return operations.find((operation) => operation.type !== "create" && operation.item_id === item.id);
+  }
+
+  function removeOperation(operationId) {
+    saveOutbox(outbox().filter((operation) => operation.id !== operationId));
+  }
+
+  async function loadItems(kind) {
+    try {
+      const result = await request(`/api/items/?kind=${encodeURIComponent(kind)}`);
+      markOfflineEnabled();
+      saveCachedItems(kind, result.items);
+      renderItems(kind, result.items);
+      setSyncStatus(outbox().length ? "Synchronisierung ausstehend" : "Synchronisiert", false);
+    } catch (error) {
+      if (!error.status) {
+        const allowed = offlineEnabled();
+        const cached = allowed ? cachedItems(kind) : [];
+        renderItems(kind, cached);
+        setSyncStatus(navigator.onLine ? "Server nicht erreichbar" : "Offline — lokale Liste", true);
+        if (!allowed) {
+          notify("Melde dich online an, bevor du diese Liste offline verwendest.");
+        }
+        return;
+      }
+      notify(error.message);
+    }
+  }
+
+  function addSyncControls(row, operation) {
+    const controls = document.createElement("div");
+    controls.className = "sync-conflict";
+    const message = document.createElement("span");
+    message.textContent = operation.conflict
+      ? "Gleichzeitig geändert — welche Version soll bleiben?"
+      : operation.error || "Änderung wartet auf Synchronisierung.";
+    controls.append(message);
+    if (operation.conflict) {
+      const keepServer = document.createElement("button");
+      keepServer.type = "button";
+      keepServer.textContent = "Serverstand";
+      keepServer.addEventListener("click", async () => {
+        removeOperation(operation.id);
+        await loadItems(operation.kind);
+      });
+      const keepMine = document.createElement("button");
+      keepMine.type = "button";
+      keepMine.textContent = "Meine Änderung";
+      keepMine.addEventListener("click", async () => {
+        const operations = outbox();
+        const current = operations.find((entry) => entry.id === operation.id);
+        if (!current) return;
+        current.expected_version = current.conflict.version;
+        delete current.conflict;
+        delete current.error;
+        saveOutbox(operations);
+        await syncOutbox();
+      });
+      controls.append(keepServer, keepMine);
+    } else if (operation.error) {
+      const discard = document.createElement("button");
+      discard.type = "button";
+      discard.textContent = "Verwerfen";
+      discard.addEventListener("click", async () => {
+        removeOperation(operation.id);
+        await loadItems(operation.kind);
+      });
+      controls.append(discard);
+    }
+    row.append(controls);
+  }
+
+  function createItemRow(item, kind, operation) {
     const row = document.createElement("li");
-    row.className = `item-row${item.completed ? " completed" : ""}`;
+    row.className = `item-row${item.completed ? " completed" : ""}${operation ? " sync-pending" : ""}`;
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "item-check";
     toggle.setAttribute("aria-label", item.completed ? "Als offen markieren" : "Als erledigt markieren");
     toggle.setAttribute("aria-pressed", String(item.completed));
-    toggle.disabled = item.is_suggestion && !item.approved;
+    toggle.disabled = !item.id || (item.is_suggestion && !item.approved) ||
+      Boolean(operation?.conflict || operation?.error || operation?.type === "approve");
     toggle.textContent = item.completed ? "✓" : "";
     toggle.addEventListener("click", async () => {
       try {
@@ -51,8 +223,33 @@
         });
         await loadItems(kind);
       } catch (error) {
+        if (!error.status && item.scope === "shared") {
+          const operations = outbox();
+          const existing = operationForItem(operations, item);
+          if (existing) {
+            existing.completed = !item.completed;
+          } else {
+            operations.push({
+              id: newId(),
+              type: "toggle",
+              kind,
+              item_id: item.id,
+              cached_item: item,
+              completed: !item.completed,
+              expected_version: item.version,
+            });
+          }
+          if (!saveOutbox(operations)) return;
+          const cached = cachedItems(kind).map((cachedItem) =>
+            cachedItem.id === item.id ? { ...cachedItem, completed: !item.completed } : cachedItem,
+          );
+          saveCachedItems(kind, cached);
+          renderItems(kind, cached);
+          setSyncStatus("Offline-Änderung vorgemerkt");
+          return;
+        }
         notify(error.message);
-        await loadItems(kind);
+        if (error.status) await loadItems(kind);
       }
     });
 
@@ -61,11 +258,23 @@
     title.textContent = item.title;
     row.append(toggle, title);
 
+    if (!item.id) {
+      const pendingLabel = document.createElement("small");
+      pendingLabel.className = "sync-label";
+      pendingLabel.textContent = "Wartet auf Verbindung";
+      row.append(pendingLabel);
+    } else if (operation && !operation.conflict && !operation.error) {
+      const pendingLabel = document.createElement("small");
+      pendingLabel.className = "sync-label";
+      pendingLabel.textContent = "Synchronisierung ausstehend";
+      row.append(pendingLabel);
+    }
     if (item.is_suggestion && !item.approved) {
       const approve = document.createElement("button");
       approve.type = "button";
       approve.className = "approve";
       approve.textContent = "Freigeben";
+      approve.disabled = Boolean(operation);
       approve.addEventListener("click", async () => {
         try {
           await request(`/api/items/${item.id}/`, {
@@ -74,27 +283,159 @@
           });
           await loadItems(kind);
         } catch (error) {
+          if (!error.status && item.scope === "shared") {
+            const operations = outbox();
+            operations.push({
+              id: newId(),
+              type: "approve",
+              kind,
+              item_id: item.id,
+              cached_item: item,
+              approved: true,
+              expected_version: item.version,
+            });
+            if (!saveOutbox(operations)) return;
+            renderItems(kind, cachedItems(kind));
+            setSyncStatus("Offline-Änderung vorgemerkt");
+            return;
+          }
           notify(error.message);
-          await loadItems(kind);
         }
       });
       row.append(approve);
     }
+    if (operation?.conflict || operation?.error) addSyncControls(row, operation);
     return row;
   }
 
-  async function loadItems(kind) {
+  function renderItems(kind, items) {
+    const list = document.querySelector(`[data-items="${kind}"]`);
+    if (!list) return;
+    const operations = outbox().filter((operation) => operation.kind === kind);
+    const visibleItems = items.map((item) => {
+      const operation = operationForItem(operations, item);
+      if (operation?.type === "toggle") return { ...item, completed: operation.completed };
+      if (operation?.type === "approve") return { ...item, approved: operation.approved };
+      return item;
+    });
+    for (const operation of operations) {
+      if (operation.type === "create" && !visibleItems.some((item) => item.client_id === operation.client_id)) {
+        visibleItems.push({
+          id: null,
+          client_id: operation.client_id,
+          kind,
+          title: operation.title,
+          scope: "shared",
+          completed: false,
+          version: 0,
+        });
+      } else if (operation.type !== "create" && operation.cached_item &&
+        !visibleItems.some((item) => item.id === operation.item_id)) {
+        visibleItems.push({
+          ...operation.cached_item,
+          ...(operation.type === "toggle" ? { completed: operation.completed } : { approved: operation.approved }),
+        });
+      }
+    }
+
+    const visible = visibleItems.filter((item) => !item.is_suggestion || item.approved || kind === "shopping");
+    const rows = visible.map((item) => {
+      const operation = item.id
+        ? operationForItem(operations, item)
+        : operations.find((entry) => entry.client_id === item.client_id);
+      const row = createItemRow(item, kind, operation);
+      if (operation?.conflict) {
+        const serverValue = document.createElement("span");
+        serverValue.className = "sync-server-value";
+        serverValue.textContent = `Serverstand: ${operation.conflict.title || operation.conflict.completed}`;
+        row.append(serverValue);
+      }
+      return row;
+    });
+    if (!rows.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty-copy";
+      empty.textContent = "Noch keine Einträge.";
+      rows.push(empty);
+    }
+    list.replaceChildren(...rows);
+    const count = document.querySelector(`[data-count="${kind}"]`);
+    if (count) count.textContent = String(visibleItems.filter((item) => !item.completed).length);
+  }
+
+  async function syncOutbox() {
+    if (syncing || !navigator.onLine || !offlineEnabled()) return;
+    syncing = true;
+    const changedKinds = new Set();
     try {
-      const result = await request(`/api/items/?kind=${encodeURIComponent(kind)}`);
-      const list = document.querySelector(`[data-items="${kind}"]`);
-      const visible = result.items.filter((item) => !item.is_suggestion || item.approved || kind === "shopping");
-      list.replaceChildren(...visible.map((item) => createItemRow(item, kind)));
-      const remaining = result.items.filter((item) => !item.completed).length;
-      document.querySelector(`[data-count="${kind}"]`).textContent = String(remaining);
-    } catch (error) {
-      notify(error.message);
+      for (const pending of outbox()) {
+        if (pending.conflict || pending.error) continue;
+        try {
+          if (pending.type === "create") {
+            await request("/api/items/", {
+              method: "POST",
+              body: JSON.stringify({ kind: pending.kind, title: pending.title, client_id: pending.client_id }),
+            });
+          } else {
+            await request(`/api/items/${pending.item_id}/`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                expected_version: pending.expected_version,
+                [pending.type === "toggle" ? "completed" : "approved"]: pending.type === "toggle"
+                  ? pending.completed
+                  : pending.approved,
+              }),
+            });
+          }
+          removeOperation(pending.id);
+          changedKinds.add(pending.kind);
+        } catch (error) {
+          const operations = outbox();
+          const current = operations.find((operation) => operation.id === pending.id);
+          if (!current) continue;
+          if (error.status === 409 && error.data?.item) {
+            const desiredField = current.type === "toggle" ? "completed" : "approved";
+            const desiredValue = current.type === "toggle" ? current.completed : current.approved;
+            if (current.type !== "create" && error.data.item[desiredField] === desiredValue) {
+              removeOperation(current.id);
+              changedKinds.add(current.kind);
+              continue;
+            }
+            current.conflict = error.data.item;
+            changedKinds.add(current.kind);
+            if (!saveOutbox(operations)) break;
+            continue;
+          }
+          if (!error.status) break;
+          current.error = error.message;
+          changedKinds.add(current.kind);
+          if (!saveOutbox(operations)) break;
+        }
+      }
+      for (const kind of changedKinds) await loadItems(kind);
+      setSyncStatus(outbox().length ? "Synchronisierung benötigt Aufmerksamkeit" : "Synchronisiert", false);
+    } finally {
+      syncing = false;
     }
   }
+
+  function configureOfflineShell() {
+    const shell = document.querySelector("[data-offline-shell]");
+    if (!shell) return;
+    const kind = window.location.pathname.includes("/lists/todo") ? "todo" : "shopping";
+    shell.querySelectorAll("[data-items], [data-add-form], [data-list], [data-count]").forEach((element) => {
+      if (element.hasAttribute("data-items")) element.dataset.items = kind;
+      if (element.hasAttribute("data-add-form")) element.dataset.addForm = kind;
+      if (element.hasAttribute("data-list")) element.dataset.list = kind;
+      if (element.hasAttribute("data-count")) element.dataset.count = kind;
+    });
+    shell.querySelector("[data-offline-title]").textContent = kind === "todo" ? "To-do-Liste" : "Einkaufsliste";
+    shell.querySelector("#offline-input").placeholder = kind === "todo" ? "Neue Aufgabe..." : "Was brauchen wir?";
+    shell.querySelector("[data-offline-shopping]").classList.toggle("active", kind === "shopping");
+    shell.querySelector("[data-offline-todo]").classList.toggle("active", kind === "todo");
+  }
+
+  configureOfflineShell();
 
   document.querySelectorAll("[data-add-form]").forEach((form) => {
     form.addEventListener("submit", async (event) => {
@@ -103,15 +444,31 @@
       const input = form.elements.title;
       const title = input.value.trim();
       if (!title) return;
+      if (!navigator.onLine && !offlineEnabled()) {
+        notify("Melde dich online an, bevor du offline Einträge speicherst.");
+        return;
+      }
+
+      const clientId = newId();
       try {
+        if (!navigator.onLine) throw new TypeError("offline");
         await request("/api/items/", {
           method: "POST",
-          body: JSON.stringify({ kind, title }),
+          body: JSON.stringify({ kind, title, client_id: clientId }),
         });
         input.value = "";
         await loadItems(kind);
       } catch (error) {
-        notify(error.message);
+        if (!error.status && offlineEnabled()) {
+          const operations = outbox();
+          operations.push({ id: newId(), type: "create", client_id: clientId, kind, title });
+          if (!saveOutbox(operations)) return;
+          input.value = "";
+          renderItems(kind, cachedItems(kind));
+          setSyncStatus("Offline-Änderung vorgemerkt");
+        } else {
+          notify(error.message);
+        }
       }
     });
   });
@@ -142,7 +499,7 @@
       });
       list.replaceChildren(...rows);
     } catch (error) {
-      notify(error.message);
+      if (error.status) notify(error.message);
     }
   }
 
@@ -175,6 +532,25 @@
     });
   }
 
+  document.querySelectorAll("[data-logout-form]").forEach((form) => {
+    form.addEventListener("submit", clearOfflineData);
+  });
+
+  document.querySelectorAll("[data-clear-offline]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (!window.confirm("Offline-Listen und noch nicht synchronisierte Änderungen auf diesem Gerät löschen?")) return;
+      if (!clearOfflineData()) return;
+      document.querySelectorAll("[data-items]").forEach((list) => {
+        const empty = document.createElement("li");
+        empty.className = "empty-copy";
+        empty.textContent = "Offline-Daten wurden gelöscht.";
+        list.replaceChildren(empty);
+      });
+      document.querySelectorAll("[data-count]").forEach((count) => { count.textContent = "0"; });
+      setSyncStatus("Lokale Daten gelöscht", true);
+    });
+  });
+
   const monthLabel = document.querySelector("#month-label");
   const calendarStrip = document.querySelector("#calendar-strip");
   if (calendarStrip && monthLabel) {
@@ -185,14 +561,9 @@
       const first = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
       monthLabel.textContent = new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(first);
       const rangeStart = expanded || monthOffset !== 0 ? first : now;
-      const start = new Date(
-        rangeStart.getFullYear(),
-        rangeStart.getMonth(),
-        rangeStart.getDate() - ((rangeStart.getDay() + 6) % 7),
-      );
-      const count = expanded ? 42 : 14;
+      const start = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate() - ((rangeStart.getDay() + 6) % 7));
       const days = [];
-      for (let index = 0; index < count; index += 1) {
+      for (let index = 0; index < (expanded ? 42 : 14); index += 1) {
         const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
         const cell = document.createElement("div");
         cell.className = `day-cell${day.toDateString() === now.toDateString() && monthOffset === 0 ? " today" : ""}${expanded && day.getMonth() !== first.getMonth() ? " outside" : ""}`;
@@ -221,9 +592,30 @@
 
   const todayLabel = document.querySelector("#today-label");
   if (todayLabel) todayLabel.textContent = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
-  if (document.querySelector("[data-items]")) {
-    loadItems("shopping");
-    loadItems("todo");
-    loadEvents();
+  const listKinds = [...new Set([...document.querySelectorAll("[data-items]")].map((list) => list.dataset.items))];
+  if (listKinds.length) {
+    listKinds.forEach(loadItems);
+    syncOutbox();
+    if (document.querySelector("#event-list")) loadEvents();
+    window.addEventListener("online", () => {
+      setSyncStatus("Verbindung wird hergestellt...", false);
+      listKinds.forEach(loadItems);
+      syncOutbox();
+      if (document.querySelector("#event-list")) loadEvents();
+    });
+    window.addEventListener("offline", () => {
+      setSyncStatus("Offline — lokale Liste", true);
+      listKinds.forEach((kind) => renderItems(kind, offlineEnabled() ? cachedItems(kind) : []));
+    });
+    window.setInterval(() => {
+      if (!navigator.onLine) return;
+      listKinds.forEach(loadItems);
+      syncOutbox();
+      if (document.querySelector("#event-list")) loadEvents();
+    }, 5000);
+  }
+
+  if ("serviceWorker" in navigator && !navigator.serviceWorker.controller && (location.protocol === "https:" || location.hostname === "localhost")) {
+    navigator.serviceWorker.register("/service-worker.js").catch(() => notify("Offline-Shell konnte nicht eingerichtet werden."));
   }
 })();

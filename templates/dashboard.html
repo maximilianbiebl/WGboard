@@ -13,9 +13,11 @@
       <strong>{{ request.user.get_short_name|default:request.user.username }}</strong>
     </div>
     <div class="topbar-actions">
+      <span class="sync-status" id="sync-status" role="status" aria-live="polite">Verbunden</span>
       <button class="icon-button" id="theme-toggle" type="button" aria-label="Darstellung wechseln" title="Darstellung wechseln">◐</button>
       <a class="avatar" href="/admin/" aria-label="Verwaltung öffnen" title="Verwaltung">{{ request.user.username|first|upper }}</a>
-      <form method="post" action="{% url 'logout' %}">
+      <a class="text-button" href="/lists/shopping/">Listen öffnen</a>
+      <form method="post" action="{% url 'logout' %}" data-logout-form>
         {% csrf_token %}<button class="text-button" type="submit">Abmelden</button>
       </form>
     </div>
@@ -56,6 +58,7 @@
       </form>
       <ul class="item-list" data-items="shopping" aria-live="polite"></ul>
       <p class="list-note">Vorschläge werden erst nach Freigabe übernommen.</p>
+      <a class="subtle-link" href="/lists/shopping/">Einkaufsliste öffnen <span aria-hidden="true">→</span></a>
     </section>
 
     <section class="glass list-card todo-card" data-list="todo">
@@ -69,7 +72,7 @@
         <button class="button button-primary button-add" type="submit" aria-label="Hinzufügen">+</button>
       </form>
       <ul class="item-list" data-items="todo" aria-live="polite"></ul>
-      <a class="subtle-link" href="/admin/">Listen verwalten <span aria-hidden="true">→</span></a>
+      <a class="subtle-link" href="/lists/todo/">To-do-Liste öffnen <span aria-hidden="true">→</span></a>
     </section>
 
     <section class="glass calendar-card">

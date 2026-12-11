@@ -1,12 +1,14 @@
 import json
+import uuid
 from datetime import datetime
 from functools import wraps
 
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
@@ -19,8 +21,11 @@ def api_login_required(view):
     @wraps(view)
     def wrapped(request, *args, **kwargs):
         if not request.user.is_authenticated:
-            return JsonResponse({"error": "authentication_required"}, status=401)
-        return view(request, *args, **kwargs)
+            response = JsonResponse({"error": "authentication_required"}, status=401)
+        else:
+            response = view(request, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        return response
 
     return wrapped
 
@@ -48,6 +53,7 @@ def item_json(item):
         "kind": item.kind,
         "title": item.title,
         "scope": item.scope,
+        "client_id": str(item.client_id) if item.client_id else None,
         "is_suggestion": item.is_suggestion,
         "approved": item.approved,
         "completed": item.completed,
@@ -58,7 +64,29 @@ def item_json(item):
 
 @login_required
 def dashboard(request):
-    return render(request, "dashboard.html")
+    response = render(request, "dashboard.html")
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+def standalone_list(request, kind):
+    if kind not in (BoardItem.Kind.SHOPPING, BoardItem.Kind.TODO):
+        raise Http404
+    response = render(request, "standalone_list.html", {"list_kind": kind})
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+def offline_shell(request):
+    return render(request, "offline.html")
+
+
+def service_worker(request):
+    response = HttpResponse(render_to_string("service-worker.js"), content_type="application/javascript")
+    response["Service-Worker-Allowed"] = "/"
+    response["Cache-Control"] = "no-cache"
+    return response
 
 
 @require_http_methods(["GET", "POST"])
@@ -72,7 +100,7 @@ def items(request):
         return JsonResponse({"items": data})
 
     data = parse_json(request)
-    if data is None or set(data) - {"kind", "title", "scope", "is_suggestion"}:
+    if data is None or set(data) - {"kind", "title", "scope", "is_suggestion", "client_id"}:
         return JsonResponse({"error": "invalid_request"}, status=400)
     kind = data.get("kind")
     title = data.get("title")
@@ -87,18 +115,52 @@ def items(request):
         return JsonResponse({"error": "invalid_item"}, status=400)
     if kind != BoardItem.Kind.SHOPPING and data.get("is_suggestion", False):
         return JsonResponse({"error": "suggestions_are_for_shopping_only"}, status=400)
+    raw_client_id = data.get("client_id")
+    if raw_client_id is None:
+        client_id = uuid.uuid4()
+    elif isinstance(raw_client_id, str):
+        try:
+            client_id = uuid.UUID(raw_client_id)
+        except ValueError:
+            return JsonResponse({"error": "invalid_client_id"}, status=400)
+    else:
+        return JsonResponse({"error": "invalid_client_id"}, status=400)
     if scope == BoardItem.Scope.PERSONAL:
         owner = request.user
     else:
         owner = None
-    item = BoardItem.objects.create(
-        kind=kind,
-        title=title.strip(),
-        scope=scope,
-        owner=owner,
-        is_suggestion=data.get("is_suggestion", False),
-        approved=not data.get("is_suggestion", False),
-    )
+    item_fields = {
+        "kind": kind,
+        "title": title.strip(),
+        "scope": scope,
+        "owner": owner,
+        "is_suggestion": data.get("is_suggestion", False),
+        "approved": not data.get("is_suggestion", False),
+    }
+
+    def matching_item(item):
+        return (
+            item.kind == item_fields["kind"]
+            and item.title == item_fields["title"]
+            and item.scope == item_fields["scope"]
+            and item.owner_id == (owner.pk if owner else None)
+            and item.is_suggestion == item_fields["is_suggestion"]
+        )
+
+    existing = BoardItem.objects.filter(client_id=client_id).first()
+    if existing:
+        if not matching_item(existing):
+            return JsonResponse({"error": "client_id_conflict"}, status=409)
+        return JsonResponse({"item": item_json(existing)}, status=200)
+    try:
+        item = BoardItem.objects.create(client_id=client_id, **item_fields)
+    except IntegrityError:
+        existing = BoardItem.objects.filter(client_id=client_id).first()
+        if not existing:
+            raise
+        if not matching_item(existing):
+            return JsonResponse({"error": "client_id_conflict"}, status=409)
+        return JsonResponse({"item": item_json(existing)}, status=200)
     return JsonResponse({"item": item_json(item)}, status=201)
 
 

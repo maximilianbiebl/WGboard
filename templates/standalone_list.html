@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{% if list_kind == "shopping" %}Einkaufsliste{% else %}To-do-Liste{% endif %} · WGboard{% endblock %}
+{% block body %}
+<div class="app-shell standalone-shell" data-standalone-list="{{ list_kind }}">
+  <header class="topbar">
+    <a class="brand" href="{% url 'dashboard' %}">
+      <span class="brand-mark">W</span><span>WGboard</span>
+    </a>
+    <div class="topbar-center">
+      <span class="eyebrow">Eigenständige Liste</span>
+      <strong>{% if list_kind == "shopping" %}Einkauf{% else %}To-do{% endif %}</strong>
+    </div>
+    <div class="topbar-actions">
+      <span class="sync-status" id="sync-status" role="status" aria-live="polite">Verbunden</span>
+      <button class="icon-button" id="theme-toggle" type="button" aria-label="Darstellung wechseln" title="Darstellung wechseln">◐</button>
+      <a class="text-button" href="{% url 'dashboard' %}">Dashboard</a>
+      <form method="post" action="{% url 'logout' %}" data-logout-form>
+        {% csrf_token %}<button class="text-button" type="submit">Abmelden</button>
+      </form>
+    </div>
+  </header>
+  <main class="standalone-content">
+    <section class="glass standalone-list-card" data-list="{{ list_kind }}">
+      <div class="card-heading">
+        <div>
+          <p class="eyebrow">WGboard · Liste</p>
+          <h1>{% if list_kind == "shopping" %}Einkaufsliste{% else %}To-do-Liste{% endif %}</h1>
+        </div>
+        <span class="count-pill" data-count="{{ list_kind }}">0</span>
+      </div>
+      <p class="muted list-intro">Änderungen werden automatisch mit der WG synchronisiert. Die zuletzt geladene gemeinsame Liste bleibt auf diesem Gerät offline verfügbar.</p>
+      <form class="add-form" data-add-form="{{ list_kind }}">
+        <label class="sr-only" for="standalone-input">Eintrag hinzufügen</label>
+        <input id="standalone-input" name="title" maxlength="180" placeholder="{% if list_kind == "shopping" %}Was brauchen wir?{% else %}Neue Aufgabe...{% endif %}" required>
+        <button class="button button-primary button-add" type="submit" aria-label="Hinzufügen">+</button>
+      </form>
+      <ul class="item-list standalone-items" data-items="{{ list_kind }}" aria-live="polite"></ul>
+      {% if list_kind == "shopping" %}<p class="list-note">Vorschläge bleiben sichtbar, bis sie freigegeben und anschließend als eingekauft markiert sind.</p>{% endif %}
+    </section>
+    <nav class="standalone-nav" aria-label="WGboard-Listen">
+      <a class="{% if list_kind == 'shopping' %}active{% endif %}" href="/lists/shopping/">Einkauf</a>
+      <a class="{% if list_kind == 'todo' %}active{% endif %}" href="/lists/todo/">To-do</a>
+    </nav>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+{% endblock %}
