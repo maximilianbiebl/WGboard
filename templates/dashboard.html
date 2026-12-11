@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}WGboard · Zuhause{% endblock %}
+{% block extra_head %}<meta name="description" content="Das gemeinsame Dashboard für eure WG.">{% endblock %}
+{% block body %}
+<div class="app-shell">
+  <header class="topbar">
+    <a class="brand" href="{% url 'dashboard' %}" aria-label="WGboard Startseite">
+      <span class="brand-mark">W</span><span>WGboard</span>
+    </a>
+    <div class="topbar-center">
+      <span class="eyebrow">Guten Tag,</span>
+      <strong>{{ request.user.get_short_name|default:request.user.username }}</strong>
+    </div>
+    <div class="topbar-actions">
+      <button class="icon-button" id="theme-toggle" type="button" aria-label="Darstellung wechseln" title="Darstellung wechseln">◐</button>
+      <a class="avatar" href="/admin/" aria-label="Verwaltung öffnen" title="Verwaltung">{{ request.user.username|first|upper }}</a>
+      <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}<button class="text-button" type="submit">Abmelden</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="dashboard-grid">
+    <section class="glass welcome-card">
+      <div>
+        <p class="eyebrow" id="today-label">Euer Zuhause</p>
+        <h1>Alles Wichtige.<br><span>An einem Ort.</span></h1>
+        <p class="muted">Das WGboard verbindet euren Alltag — Schritt für Schritt.</p>
+      </div>
+      <div class="weather-summary">
+        <span class="weather-icon" aria-hidden="true">☀</span>
+        <div><strong>Wetter</strong><small>Integration noch nicht eingerichtet</small></div>
+      </div>
+    </section>
+
+    <section class="glass compact-card train-card">
+      <div class="card-heading"><div><p class="eyebrow">Unterwegs</p><h2>Bahnabfahrt</h2></div><span class="card-icon" aria-hidden="true">↗</span></div>
+      <div class="empty-state"><span class="status-dot"></span><p>Verknüpfe einen Fahrplan im Admin-Bereich.</p></div>
+    </section>
+
+    <section class="glass compact-card music-card">
+      <div class="card-heading"><div><p class="eyebrow">Für die WG</p><h2>Musik</h2></div><span class="card-icon" aria-hidden="true">♫</span></div>
+      <div class="music-placeholder"><span class="album-art" aria-hidden="true">♫</span><div><strong>Noch nichts läuft</strong><small>Spotify &amp; SoundCloud folgen</small></div><button class="play-button" type="button" disabled aria-label="Wiedergabe">▶</button></div>
+    </section>
+
+    <section class="glass list-card shopping-card" data-list="shopping">
+      <div class="card-heading">
+        <div><p class="eyebrow">Gemeinsam erledigen</p><h2>Einkaufsliste</h2></div>
+        <span class="count-pill" data-count="shopping">0</span>
+      </div>
+      <form class="add-form" data-add-form="shopping">
+        <label class="sr-only" for="shopping-input">Eintrag zur Einkaufsliste hinzufügen</label>
+        <input id="shopping-input" name="title" maxlength="180" placeholder="Was brauchen wir?" required>
+        <button class="button button-primary button-add" type="submit" aria-label="Hinzufügen">+</button>
+      </form>
+      <ul class="item-list" data-items="shopping" aria-live="polite"></ul>
+      <p class="list-note">Vorschläge werden erst nach Freigabe übernommen.</p>
+    </section>
+
+    <section class="glass list-card todo-card" data-list="todo">
+      <div class="card-heading">
+        <div><p class="eyebrow">Im Blick behalten</p><h2>To-do</h2></div>
+        <span class="count-pill" data-count="todo">0</span>
+      </div>
+      <form class="add-form" data-add-form="todo">
+        <label class="sr-only" for="todo-input">Aufgabe hinzufügen</label>
+        <input id="todo-input" name="title" maxlength="180" placeholder="Neue Aufgabe..." required>
+        <button class="button button-primary button-add" type="submit" aria-label="Hinzufügen">+</button>
+      </form>
+      <ul class="item-list" data-items="todo" aria-live="polite"></ul>
+      <a class="subtle-link" href="/admin/">Listen verwalten <span aria-hidden="true">→</span></a>
+    </section>
+
+    <section class="glass calendar-card">
+      <div class="card-heading">
+        <div><p class="eyebrow">Was steht an?</p><h2>Kalender</h2></div>
+        <div class="calendar-controls">
+          <button class="icon-button" id="month-prev" type="button" aria-label="Vorheriger Monat">‹</button>
+          <span id="month-label"></span>
+          <button class="icon-button" id="month-next" type="button" aria-label="Nächster Monat">›</button>
+          <button class="icon-button" id="calendar-expand" type="button" aria-expanded="false" aria-label="Monatsansicht öffnen">⌄</button>
+        </div>
+      </div>
+      <div class="calendar-strip" id="calendar-strip" aria-label="Kalender der nächsten Tage"></div>
+      <div class="event-list" id="event-list"><p class="empty-copy">Kalendertermine erscheinen hier.</p></div>
+      <form class="event-form" id="event-form">
+        <input name="title" maxlength="180" placeholder="WG-Termin hinzufügen" aria-label="Titel des Termins" required>
+        <input name="starts_at" type="datetime-local" aria-label="Datum und Uhrzeit" required>
+        <button class="button button-secondary" type="submit">Eintragen</button>
+      </form>
+    </section>
+
+    <section class="glass chores-card">
+      <div class="card-heading"><div><p class="eyebrow">Haushalt</p><h2>Putzplan &amp; Biomüll</h2></div><span class="card-icon" aria-hidden="true">✦</span></div>
+      <div class="reminder-row"><span class="reminder-icon">⌂</span><div><strong>Putzplan</strong><small>Aufgaben und Erinnerungen kommen hierher.</small></div><span class="coming-soon">Demnächst</span></div>
+      <div class="reminder-row"><span class="reminder-icon">♻</span><div><strong>Biomüll</strong><small>Wer ist am nächsten dran?</small></div><span class="coming-soon">Demnächst</span></div>
+    </section>
+
+    <section class="glass slideshow-card">
+      <div class="slideshow-art" aria-hidden="true"><span>Momente, die euch verbinden</span></div>
+      <div class="slideshow-caption"><div><p class="eyebrow">Erinnerungen</p><h2>Diashow</h2></div><span class="coming-soon">Clouds folgen</span></div>
+    </section>
+  </main>
+  <footer class="app-footer"><span>WGboard</span><span>Privat für eure WG</span></footer>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+{% endblock %}

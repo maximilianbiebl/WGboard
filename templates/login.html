@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Anmelden · WGboard{% endblock %}
+{% block body %}
+<main class="login-shell">
+  <section class="glass login-card">
+    <div class="brand-mark" aria-hidden="true">W</div>
+    <p class="eyebrow">Euer Zuhause, auf einen Blick</p>
+    <h1>Willkommen zurück</h1>
+    <p class="muted">Melde dich an, um das WGboard zu öffnen.</p>
+    {% if form.errors %}<p class="form-error" role="alert">Anmeldung fehlgeschlagen. Prüfe Benutzername und Passwort.</p>{% endif %}
+    <form method="post" class="login-form">
+      {% csrf_token %}
+      <label for="{{ form.username.id_for_label }}">E-Mail</label>
+      <input id="{{ form.username.id_for_label }}" name="{{ form.username.html_name }}" type="text" autocomplete="username" required autofocus>
+      <label for="{{ form.password.id_for_label }}">Passwort</label>
+      <input id="{{ form.password.id_for_label }}" name="{{ form.password.html_name }}" type="password" autocomplete="current-password" required>
+      <button class="button button-primary" type="submit">Anmelden</button>
+      <input type="hidden" name="next" value="{{ next }}">
+    </form>
+  </section>
+</main>
+{% endblock %}

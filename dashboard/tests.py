@@ -1,0 +1,117 @@
+import json
+
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase
+
+from .models import BoardItem
+
+
+class BoardApiTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="wg-member",
+        )
+        self.client.force_login(self.user)
+
+    def post_json(self, path, data):
+        return self.client.post(path, data=json.dumps(data), content_type="application/json")
+
+    def test_api_rejects_invalid_kind_and_oversized_titles(self):
+        invalid_kind = self.post_json("/api/items/", {"kind": "execute", "title": "Nope"})
+        oversized_title = self.post_json(
+            "/api/items/",
+            {"kind": "shopping", "title": "x" * 181},
+        )
+
+        self.assertEqual(invalid_kind.status_code, 400)
+        self.assertEqual(oversized_title.status_code, 400)
+        self.assertEqual(BoardItem.objects.count(), 0)
+
+    def test_item_updates_require_current_version(self):
+        item = BoardItem.objects.create(kind="shopping", title="Kaffee")
+
+        updated = self.client.patch(
+            f"/api/items/{item.pk}/",
+            data=json.dumps({"expected_version": 1, "completed": True}),
+            content_type="application/json",
+        )
+        stale = self.client.patch(
+            f"/api/items/{item.pk}/",
+            data=json.dumps({"expected_version": 1, "completed": False}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["item"]["version"], 2)
+        self.assertEqual(stale.status_code, 409)
+        self.assertTrue(stale.json()["item"]["completed"])
+
+    def test_personal_items_are_isolated_between_users(self):
+        other_user = get_user_model().objects.create_user(
+            username="other-member",
+        )
+        item = BoardItem.objects.create(
+            kind="todo",
+            title="Privat",
+            scope=BoardItem.Scope.PERSONAL,
+            owner=other_user,
+        )
+
+        response = self.client.patch(
+            f"/api/items/{item.pk}/",
+            data=json.dumps({"expected_version": 1, "completed": True}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        item.refresh_from_db()
+        self.assertFalse(item.completed)
+
+    def test_suggested_purchase_requires_approval_before_completion(self):
+        item = BoardItem.objects.create(
+            kind="shopping",
+            title="Hafermilch",
+            is_suggestion=True,
+            approved=False,
+        )
+
+        rejected = self.client.patch(
+            f"/api/items/{item.pk}/",
+            data=json.dumps({"expected_version": 1, "completed": True}),
+            content_type="application/json",
+        )
+        approved = self.client.patch(
+            f"/api/items/{item.pk}/",
+            data=json.dumps({"expected_version": 1, "approved": True}),
+            content_type="application/json",
+        )
+        completed = self.client.patch(
+            f"/api/items/{item.pk}/",
+            data=json.dumps({"expected_version": 2, "completed": True}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(completed.status_code, 200)
+        self.assertTrue(completed.json()["item"]["completed"])
+
+    def test_unauthenticated_api_requests_return_json_401(self):
+        self.client.logout()
+
+        response = self.client.get("/api/items/?kind=shopping")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"error": "authentication_required"})
+
+    def test_mutations_require_csrf_token(self):
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.user)
+
+        response = csrf_client.post(
+            "/api/items/",
+            data=json.dumps({"kind": "shopping", "title": "Brot"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 403)
